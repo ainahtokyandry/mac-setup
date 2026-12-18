@@ -89,7 +89,35 @@ final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.renderTitle()
             // Only while the menu is on screen — otherwise it is rebuilt on the
             // way open, which is cheaper and cannot disturb a highlighted row.
-            if self.menuIsOpen { self.rebuildMenu() }
+            if self.menuIsOpen { self.refreshOpenMenu() }
+        }
+    }
+
+    /// Brings the rows of the menu on screen up to date without adding or
+    /// removing any. Inserting into an open menu aborts the app on recent
+    /// macOS: AppKit's table-backed menu asks for row heights mid-rebuild and
+    /// throws. So rows are rewritten in place, and a reading that changes how
+    /// many rows there are waits until the menu next opens, when
+    /// menuNeedsUpdate rebuilds it.
+    private func refreshOpenMenu() {
+        let fresh = menuItems()
+        let current = menu.items
+        guard fresh.count == current.count,
+              zip(fresh, current).allSatisfy({ $0.isSeparatorItem == $1.isSeparatorItem })
+        else { return }
+
+        for (new, old) in zip(fresh, current) where !old.isSeparatorItem {
+            // The Sections submenu only changes by a click, which closes the menu.
+            if old.submenu != nil { continue }
+            old.title = new.title
+            old.attributedTitle = new.attributedTitle
+            old.state = new.state
+            old.isEnabled = new.isEnabled
+            old.toolTip = new.toolTip
+            old.image = new.image
+            old.target = new.target
+            old.action = new.action
+            old.representedObject = new.representedObject
         }
     }
 
@@ -116,28 +144,36 @@ final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Menu
 
+    /// Only while the menu is closed: see refreshOpenMenu.
     private func rebuildMenu() {
         menu.removeAllItems()
+        for item in menuItems() { menu.addItem(item) }
+    }
+
+    /// Every row of the dropdown, top to bottom.
+    private func menuItems() -> [NSMenuItem] {
+        var items: [NSMenuItem] = []
 
         for section in enabled {
-            menu.addItem(MenuKit.header(section.name))
-            for row in section.menuRows() { menu.addItem(row) }
-            menu.addItem(.separator())
+            items.append(MenuKit.header(section.name))
+            items.append(contentsOf: section.menuRows())
+            items.append(.separator())
         }
 
         // "Refresh All" reads oddly with one section, which is how a section
         // repository's own app is built — and switching off its only section
         // would leave that app with nothing, so it gets no Sections menu.
         let refresh = sections.count > 1 ? "Refresh All" : "Refresh Now"
-        menu.addItem(MenuKit.action(refresh, #selector(refreshAll), key: "r", target: self))
-        if sections.count > 1 { menu.addItem(sectionsSubmenu()) }
+        items.append(MenuKit.action(refresh, #selector(refreshAll), key: "r", target: self))
+        if sections.count > 1 { items.append(sectionsSubmenu()) }
 
         let compact = MenuKit.action("Compact Display", #selector(toggleCompact), target: self)
         compact.state = Defaults.bool(Defaults.compact) ? .on : .off
-        menu.addItem(compact)
+        items.append(compact)
 
-        menu.addItem(.separator())
-        menu.addItem(MenuKit.action("Quit \(Self.appName)", #selector(quit), key: "q", target: self))
+        items.append(.separator())
+        items.append(MenuKit.action("Quit \(Self.appName)", #selector(quit), key: "q", target: self))
+        return items
     }
 
     /// A switch per section. Off takes it out of the menu bar and the dropdown,
